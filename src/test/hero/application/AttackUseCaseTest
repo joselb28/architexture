@@ -1,0 +1,148 @@
+package hero.application;
+
+import hero.domain.Hero;
+import hero.domain.HeroRepository;
+import hero.fixtures.FakeGameGateway;
+import hero.fixtures.SequenceDice;
+import hero.infra.InMemoryHeroRepository;
+import org.junit.jupiter.api.Test;
+import shared.domain.Dice;
+import shared.domain.DomainException;
+
+import static hero.fixtures.HeroFixtures.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class AttackUseCaseTest {
+    private final HeroRepository heroes = new InMemoryHeroRepository();
+    private final FakeGameGateway games = new FakeGameGateway();
+    private final Hero thorin = thorin();
+    private final Hero eldrin = eldrin();
+
+    AttackUseCaseTest() {
+        heroes.save(thorin);
+        heroes.save(eldrin);
+        games.start("g-5", "h-3", "h-8");
+    }
+
+    private AttackUseCase useCase(Dice dice) { return new AttackUseCase(heroes, EQUIPMENT, games, dice); }
+    private AttackCommand thorinAttacksEldrin() { return new AttackCommand("p-1", "h-3", "h-8"); }
+
+    @Test
+    void exampleOfTheClient_hitDefeatsTheLastOpponentAndEndsTheGame() {
+        eldrin.takeDamage(4); // il lui reste 6 PV
+        AttackOutput out = useCase(new SequenceDice(14, 5)).execute(thorinAttacksEldrin());
+
+        assertEquals(14, out.roll());
+        assertEquals(19, out.attackTotal());      // 14 + 3 + 2
+        assertEquals(14, out.targetArmorClass()); // cuir 11 + Dex +3
+        assertEquals("HIT", out.outcome());
+        assertEquals(8, out.damage());            // 5 + 3
+        assertEquals(0, out.targetHitPoints().current());
+        assertEquals(10, out.targetHitPoints().max());
+        assertTrue(out.targetDefeated());
+        assertEquals(300, out.experienceGained());
+        assertEquals("healing-potion", out.itemGained().id());
+        assertEquals("FINISHED", out.gameState());
+        assertEquals("h-3", games.winnerId);
+        // Fin de partie : tout le monde récupère ses PV ; Thorin garde XP et niveau.
+        assertEquals(2, thorin.level());
+        assertEquals(24, thorin.currentHp());
+        assertEquals(10, eldrin.currentHp());
+    }
+
+    @Test
+    void naturalOneAlwaysMisses() {
+        AttackOutput out = useCase(new SequenceDice(1)).execute(thorinAttacksEldrin());
+        assertEquals("CRITICAL_MISS", out.outcome());
+        assertEquals(0, out.damage());
+        assertEquals(10, eldrin.currentHp());
+    }
+
+    @Test
+    void naturalTwentyIsACriticalHitThatDoublesTheDiceButNotTheBonus() {
+        // 2d8 + 3 avec 3 et 4 -> 10
+        AttackOutput out = useCase(new SequenceDice(20, 3, 4)).execute(thorinAttacksEldrin());
+        assertEquals("CRITICAL_HIT", out.outcome());
+        assertEquals(10, out.damage());
+    }
+
+    @Test
+    void lowRollMissesWithoutAnError() {
+        AttackOutput out = useCase(new SequenceDice(2)).execute(thorinAttacksEldrin()); // 2 + 5 = 7 < 14
+        assertEquals("MISS", out.outcome());
+        assertEquals(0, out.damage());
+        assertFalse(out.targetDefeated());
+        assertEquals("IN_PROGRESS", out.gameState());
+        assertNull(out.itemGained());
+        assertEquals(0, out.experienceGained());
+    }
+
+    @Test
+    void gameContinuesWhenSeveralHeroesRemainStanding() {
+        Hero third = hero.domain.Hero.create("h-9", "p-3", "Bram", hero.domain.Species.HUMAN, hero.domain.HeroClass.WARRIOR,
+                scores(10, 10, 10, 10, 10, 10), (equipment.domain.Weapon) item("longsword"), (equipment.domain.Armor) item("chain-mail"));
+        heroes.save(third);
+        games.start("g-5", "h-3", "h-8", "h-9");
+        eldrin.takeDamage(9);
+        AttackOutput out = useCase(new SequenceDice(14, 5)).execute(thorinAttacksEldrin());
+        assertTrue(out.targetDefeated());
+        assertEquals("IN_PROGRESS", out.gameState());
+        assertEquals(0, eldrin.currentHp()); // reste éliminé jusqu'à la fin de la partie
+        assertEquals(300, thorin.experience());
+    }
+
+    @Test
+    void potionIsLostWhenTheInventoryIsFull() {
+        for (int i = 0; i < 8; i++) thorin.addToInventory(item("dagger"));
+        eldrin.takeDamage(9);
+        AttackOutput out = useCase(new SequenceDice(14, 5)).execute(thorinAttacksEldrin());
+        assertTrue(out.targetDefeated());
+        assertNull(out.itemGained());
+        assertEquals(10, thorin.inventory().size());
+    }
+
+    @Test
+    void cannotAttackYourself() {
+        DomainException e = assertThrows(DomainException.class,
+                () -> useCase(new SequenceDice()).execute(new AttackCommand("p-1", "h-3", "h-3")));
+        assertEquals("INVALID_TARGET", e.code());
+    }
+
+    @Test
+    void cannotAttackWithAnotherPlayersHero() {
+        DomainException e = assertThrows(DomainException.class,
+                () -> useCase(new SequenceDice()).execute(new AttackCommand("p-2", "h-3", "h-8")));
+        assertEquals("FORBIDDEN", e.code());
+    }
+
+    @Test
+    void heroMustBeInAnActiveGameAndTargetInTheSameOne() {
+        FakeGameGateway none = new FakeGameGateway();
+        assertEquals("HERO_NOT_IN_GAME", assertThrows(DomainException.class,
+                () -> new AttackUseCase(heroes, EQUIPMENT, none, new SequenceDice()).execute(thorinAttacksEldrin())).code());
+
+        FakeGameGateway other = new FakeGameGateway();
+        other.start("g-1", "h-3", "h-99");
+        assertEquals("TARGET_NOT_IN_SAME_GAME", assertThrows(DomainException.class,
+                () -> new AttackUseCase(heroes, EQUIPMENT, other, new SequenceDice()).execute(thorinAttacksEldrin())).code());
+    }
+
+    @Test
+    void defeatedHeroesCannotFightNorBeAttacked() {
+        eldrin.takeDamage(99);
+        assertEquals("TARGET_OUT_OF_COMBAT", assertThrows(DomainException.class,
+                () -> useCase(new SequenceDice()).execute(thorinAttacksEldrin())).code());
+        assertEquals("HERO_OUT_OF_COMBAT", assertThrows(DomainException.class,
+                () -> useCase(new SequenceDice()).execute(new AttackCommand("p-2", "h-8", "h-3"))).code());
+    }
+
+    @Test
+    void missingTargetOrUnknownHeroes() {
+        assertEquals("INVALID_REQUEST", assertThrows(DomainException.class,
+                () -> useCase(new SequenceDice()).execute(new AttackCommand("p-1", "h-3", null))).code());
+        assertEquals("TARGET_NOT_FOUND", assertThrows(DomainException.class,
+                () -> useCase(new SequenceDice()).execute(new AttackCommand("p-1", "h-3", "nope"))).code());
+        assertEquals("HERO_NOT_FOUND", assertThrows(DomainException.class,
+                () -> useCase(new SequenceDice()).execute(new AttackCommand("p-1", "nope", "h-8"))).code());
+    }
+}
