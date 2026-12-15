@@ -1,0 +1,23 @@
+package auth;
+
+import auth.api.AuthenticationFilter;
+import auth.api.SessionResource;
+import auth.application.*;
+import auth.infra.InMemoryTokenStore;
+import org.glassfish.jersey.server.ResourceConfig;
+
+public class AuthInstaller {
+    private final PlayerCredentialsGateway players;
+    private final PasswordVerifier verifier;
+    private final TokenStore tokens = new InMemoryTokenStore();
+
+    public AuthInstaller(PlayerCredentialsGateway players, PasswordVerifier verifier) {
+        this.players = players;
+        this.verifier = verifier;
+    }
+
+    public void install(ResourceConfig resourceConfig) {
+        resourceConfig.register(new AuthenticationFilter(tokens));
+        resourceConfig.register(new SessionResource(new LoginUseCase(players, verifier, tokens)));
+    }
+}

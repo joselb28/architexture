@@ -1,0 +1,155 @@
+package hero.domain;
+
+import equipment.domain.Potion;
+import hero.fixtures.SequenceDice;
+import org.junit.jupiter.api.Test;
+import shared.domain.Ability;
+import shared.domain.DomainException;
+
+import static hero.fixtures.HeroFixtures.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class HeroTest {
+    @Test
+    void speciesBonusIsAppliedAndHitPointsUseTheNewConstitution() {
+        Hero thorin = thorin();
+        assertEquals(16, thorin.score(Ability.STRENGTH));
+        assertEquals(16, thorin.score(Ability.CONSTITUTION));
+        assertEquals(15, thorin.maxHp());
+        assertEquals(16, thorin.armorClass());
+    }
+
+    @Test
+    void modifierRoundsDown() {
+        assertEquals(-4, Hero.modifierOf(3));
+        assertEquals(-1, Hero.modifierOf(9));
+        assertEquals(3, Hero.modifierOf(16));
+        assertEquals(5, Hero.modifierOf(20));
+    }
+
+    @Test
+    void orcPenaltyCanGoBelowThree() {
+        Hero orc = Hero.create("h-1", "p-1", "Grom", Species.ORC, HeroClass.WARRIOR, scores(10, 10, 10, 3, 10, 10),
+                (equipment.domain.Weapon) item("longsword"), (equipment.domain.Armor) item("chain-mail"));
+        assertEquals(2, orc.score(Ability.INTELLIGENCE));
+    }
+
+    @Test
+    void scoresAreCappedAtTwenty() {
+        Hero hero = Hero.create("h-1", "p-1", "Grom", Species.ORC, HeroClass.WARRIOR, scores(18, 10, 10, 10, 10, 10),
+                (equipment.domain.Weapon) item("longsword"), (equipment.domain.Armor) item("chain-mail"));
+        assertEquals(20, hero.score(Ability.STRENGTH));
+    }
+
+    @Test
+    void firstEliminationRaisesLevelAndHitPoints() {
+        Hero thorin = thorin();
+        thorin.takeDamage(5);
+        thorin.gainExperience(300);
+        assertEquals(2, thorin.level());
+        assertEquals(300, thorin.experience());
+        assertEquals(24, thorin.maxHp());   // 15 + (12 / 2 + 3)
+        assertEquals(19, thorin.currentHp()); // 10 + 9
+    }
+
+    @Test
+    void levelStopsAtFiveButExperienceKeepsGrowing() {
+        Hero thorin = thorin();
+        thorin.gainExperience(7000);
+        assertEquals(5, thorin.level());
+        thorin.gainExperience(500);
+        assertEquals(5, thorin.level());
+        assertEquals(7500, thorin.experience());
+    }
+
+    @Test
+    void cannotEquipAnItemNotOwned() {
+        DomainException e = assertThrows(DomainException.class, () -> thorin().equip(EquipmentSlot.WEAPON, item("axe")));
+        assertEquals("ITEM_NOT_IN_INVENTORY", e.code());
+    }
+
+    @Test
+    void rangerCannotWearHeavyArmorOrUseAnAxe() {
+        Hero eldrin = eldrin();
+        eldrin.addToInventory(item("chain-mail"));
+        eldrin.addToInventory(item("axe"));
+        assertEquals("EQUIPMENT_NOT_ALLOWED",
+                assertThrows(DomainException.class, () -> eldrin.equip(EquipmentSlot.ARMOR, item("chain-mail"))).code());
+        assertEquals("EQUIPMENT_NOT_ALLOWED",
+                assertThrows(DomainException.class, () -> eldrin.equip(EquipmentSlot.WEAPON, item("axe"))).code());
+    }
+
+    @Test
+    void anArmorCannotBeEquippedAsAWeapon() {
+        DomainException e = assertThrows(DomainException.class,
+                () -> thorin().equip(EquipmentSlot.WEAPON, item("chain-mail")));
+        assertEquals("EQUIPMENT_NOT_ALLOWED", e.code());
+    }
+
+    @Test
+    void replacingAWeaponKeepsTheOldOneInTheInventory() {
+        Hero thorin = thorin();
+        thorin.addToInventory(item("dagger"));
+        thorin.equip(EquipmentSlot.WEAPON, item("dagger"));
+        assertEquals("dagger", thorin.weapon().id());
+        assertTrue(thorin.inventory().stream().anyMatch(i -> i.id().equals("longsword")));
+    }
+
+    @Test
+    void withoutArmorArmorClassIsTenPlusDexterity() {
+        Hero thorin = thorin();
+        thorin.unequip(EquipmentSlot.ARMOR);
+        assertEquals(11, thorin.armorClass()); // 10 + (+1)
+        assertEquals(2, thorin.inventory().size());
+    }
+
+    @Test
+    void withoutWeaponHeFightsWithFists() {
+        Hero thorin = thorin();
+        thorin.unequip(EquipmentSlot.WEAPON);
+        assertEquals("1d4", thorin.damageDice().toString());
+        assertEquals(Ability.STRENGTH, thorin.attackAbility());
+    }
+
+    @Test
+    void inventoryIsLimitedToTenItems() {
+        Hero thorin = thorin(); // 2 objets
+        for (int i = 0; i < 8; i++) thorin.addToInventory(item("dagger"));
+        assertEquals("INVENTORY_FULL", assertThrows(DomainException.class, () -> thorin.addToInventory(item("axe"))).code());
+        assertFalse(thorin.receive(item("axe")));
+    }
+
+    @Test
+    void potionHealsAndIsConsumedEvenWhenPartOfTheHealIsLost() {
+        Hero thorin = thorin();
+        thorin.addToInventory(item(Potion.HEALING_POTION_ID));
+        thorin.takeDamage(3);
+        int healed = thorin.usePotion(item(Potion.HEALING_POTION_ID), new SequenceDice(4, 4)); // 2d4 + 2 = 10
+        assertEquals(3, healed);
+        assertEquals(15, thorin.currentHp());
+        assertTrue(thorin.inventory().stream().noneMatch(i -> i.id().equals(Potion.HEALING_POTION_ID)));
+    }
+
+    @Test
+    void aDefeatedHeroCannotDrinkAndAWeaponIsNotUsable() {
+        Hero thorin = thorin();
+        assertEquals("ITEM_NOT_USABLE",
+                assertThrows(DomainException.class, () -> thorin.usePotion(item("longsword"), new SequenceDice())).code());
+        thorin.addToInventory(item(Potion.HEALING_POTION_ID));
+        thorin.takeDamage(99);
+        assertEquals("HERO_OUT_OF_COMBAT",
+                assertThrows(DomainException.class, () -> thorin.usePotion(item(Potion.HEALING_POTION_ID), new SequenceDice(1, 1))).code());
+    }
+
+    @Test
+    void invalidNameIsRefused() {
+        for (String bad : new String[]{"Mage123", "Thorin!", " Thorin", "Thorin ", "A"}) {
+            DomainException e = assertThrows(DomainException.class, () -> Hero.create("h", "p", bad, Species.HUMAN,
+                    HeroClass.WARRIOR, scores(10, 10, 10, 10, 10, 10),
+                    (equipment.domain.Weapon) item("longsword"), (equipment.domain.Armor) item("chain-mail")));
+            assertEquals("INVALID_HERO_NAME", e.code());
+        }
+        assertEquals("Éowyn", Hero.create("h", "p", "Éowyn", Species.HUMAN, HeroClass.RANGER, scores(10, 10, 10, 10, 10, 10),
+                (equipment.domain.Weapon) item("bow"), (equipment.domain.Armor) item("leather-armor")).name());
+    }
+}

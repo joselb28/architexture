@@ -1,0 +1,55 @@
+package auth.api;
+
+import auth.application.TokenStore;
+import jakarta.annotation.Priority;
+import jakarta.ws.rs.Priorities;
+import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.container.ContainerRequestFilter;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.ext.Provider;
+import shared.api.ApiError;
+
+import java.security.Principal;
+import java.util.Optional;
+
+/** Toutes les routes exigent « Authorization: Bearer <jeton> », sauf POST /players et POST /sessions. */
+@Provider
+@Priority(Priorities.AUTHENTICATION)
+public class AuthenticationFilter implements ContainerRequestFilter {
+    private final TokenStore tokens;
+
+    public AuthenticationFilter(TokenStore tokens) { this.tokens = tokens; }
+
+    @Override
+    public void filter(ContainerRequestContext ctx) {
+        if (isPublic(ctx.getMethod(), ctx.getUriInfo().getPath())) return;
+
+        String header = ctx.getHeaderString("Authorization");
+        Optional<String> playerId = header != null && header.startsWith("Bearer ")
+                ? tokens.playerIdOf(header.substring("Bearer ".length()).trim())
+                : Optional.empty();
+
+        if (playerId.isEmpty()) {
+            ctx.abortWith(Response.status(Response.Status.UNAUTHORIZED)
+                    .type(MediaType.APPLICATION_JSON)
+                    .entity(new ApiError("NOT_AUTHENTICATED", "Authentification requise."))
+                    .build());
+            return;
+        }
+        String id = playerId.get();
+        boolean secure = ctx.getSecurityContext().isSecure();
+        ctx.setSecurityContext(new SecurityContext() {
+            @Override public Principal getUserPrincipal() { return () -> id; }
+            @Override public boolean isUserInRole(String role) { return false; }
+            @Override public boolean isSecure() { return secure; }
+            @Override public String getAuthenticationScheme() { return "Bearer"; }
+        });
+    }
+
+    static boolean isPublic(String method, String rawPath) {
+        String path = rawPath == null ? "" : rawPath.replaceAll("^/+|/+$", "");
+        return "POST".equalsIgnoreCase(method) && (path.equals("players") || path.equals("sessions"));
+    }
+}

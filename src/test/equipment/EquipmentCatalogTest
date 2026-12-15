@@ -1,0 +1,52 @@
+package equipment;
+
+import equipment.application.*;
+import equipment.infra.InMemoryEquipmentRepository;
+import org.junit.jupiter.api.Test;
+import shared.domain.DomainException;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class EquipmentCatalogTest {
+    private final InMemoryEquipmentRepository repository = new InMemoryEquipmentRepository();
+    private final EquipmentOutputMapper mapper = new EquipmentOutputMapper();
+
+    @Test
+    void catalogHasSixWeaponsTwoArmorsAndOnePotion() {
+        var all = new ListEquipmentUseCase(repository, mapper).execute();
+        assertEquals(9, all.size());
+        assertEquals(6, all.stream().filter(e -> e.type().equals("WEAPON")).count());
+        assertEquals(2, all.stream().filter(e -> e.type().equals("ARMOR")).count());
+        assertEquals(1, all.stream().filter(e -> e.type().equals("POTION")).count());
+    }
+
+    @Test
+    void weaponShowsDamageDieAndAbility() {
+        EquipmentOutput axe = new GetEquipmentUseCase(repository, mapper).execute(new GetEquipmentQuery("axe"));
+        assertEquals("1d10", axe.damageDie());
+        assertEquals("STRENGTH", axe.ability());
+    }
+
+    @Test
+    void armorShowsCategoryAndBaseArmorClass_chainMailAddsNoAbility() {
+        GetEquipmentUseCase get = new GetEquipmentUseCase(repository, mapper);
+        EquipmentOutput chain = get.execute(new GetEquipmentQuery("chain-mail"));
+        assertEquals("HEAVY", chain.category());
+        assertEquals(Integer.valueOf(16), chain.baseArmorClass());
+        assertNull(chain.ability());
+        assertEquals("DEXTERITY", get.execute(new GetEquipmentQuery("leather-armor")).ability());
+    }
+
+    @Test
+    void potionShowsItsHealing() {
+        EquipmentOutput potion = new GetEquipmentUseCase(repository, mapper).execute(new GetEquipmentQuery("healing-potion"));
+        assertEquals("2d4 + 2", potion.healing());
+    }
+
+    @Test
+    void unknownEquipmentIsNotFound() {
+        DomainException e = assertThrows(DomainException.class,
+                () -> new GetEquipmentUseCase(repository, mapper).execute(new GetEquipmentQuery("laser")));
+        assertEquals("EQUIPMENT_NOT_FOUND", e.code());
+    }
+}

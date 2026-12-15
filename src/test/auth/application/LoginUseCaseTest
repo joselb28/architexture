@@ -1,0 +1,52 @@
+package auth.application;
+
+import auth.infra.InMemoryTokenStore;
+import org.junit.jupiter.api.Test;
+import shared.domain.DomainException;
+
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LoginUseCaseTest {
+    // « hachage » factice : le vrai Argon2 est branché dans l'infrastructure
+    private final PasswordVerifier verifier = (hash, raw) -> hash.equals("hash:" + raw);
+    private final PlayerCredentialsGateway players = email ->
+            email.equals("aria@mail.com") ? Optional.of(new PlayerCredentials("p-7f3a", "hash:dragon-2026")) : Optional.empty();
+    private final InMemoryTokenStore tokens = new InMemoryTokenStore();
+    private final LoginUseCase useCase = new LoginUseCase(players, verifier, tokens);
+
+    @Test
+    void validCredentialsGiveATokenThatIdentifiesThePlayer() {
+        LoginOutput out = useCase.execute(new LoginCommand("aria@mail.com", "dragon-2026"));
+        assertEquals("p-7f3a", out.playerId());
+        assertEquals(Optional.of("p-7f3a"), tokens.playerIdOf(out.token()));
+    }
+
+    @Test
+    void emailIsRecognisedWhateverTheCase() {
+        assertEquals("p-7f3a", useCase.execute(new LoginCommand("  ARIA@Mail.com ", "dragon-2026")).playerId());
+    }
+
+    @Test
+    void unknownEmailAndWrongPasswordGiveTheSameError() {
+        DomainException unknown = assertThrows(DomainException.class, () -> useCase.execute(new LoginCommand("x@mail.com", "dragon-2026")));
+        DomainException wrong = assertThrows(DomainException.class, () -> useCase.execute(new LoginCommand("aria@mail.com", "nope-nope")));
+        assertEquals("INVALID_CREDENTIALS", unknown.code());
+        assertEquals(unknown.code(), wrong.code());
+        assertEquals(unknown.getMessage(), wrong.getMessage());
+        assertEquals(DomainException.Kind.UNAUTHORIZED, unknown.kind());
+    }
+
+    @Test
+    void missingFieldsAreABadRequest() {
+        assertEquals("INVALID_REQUEST", assertThrows(DomainException.class, () -> useCase.execute(new LoginCommand(null, "x"))).code());
+        assertEquals("INVALID_REQUEST", assertThrows(DomainException.class, () -> useCase.execute(new LoginCommand("a@b.c", " "))).code());
+    }
+
+    @Test
+    void unknownTokenIsNotRecognised() {
+        assertTrue(tokens.playerIdOf("garbage").isEmpty());
+        assertTrue(tokens.playerIdOf(null).isEmpty());
+    }
+}

@@ -1,0 +1,22 @@
+package hero.fixtures;
+
+import hero.application.GameGateway;
+
+import java.util.List;
+import java.util.Optional;
+
+public class FakeGameGateway implements GameGateway {
+    private ActiveGame game;
+    public String finishedGameId;
+    public String winnerId;
+
+    public void start(String gameId, String... heroIds) { game = new ActiveGame(gameId, List.of(heroIds)); }
+
+    @Override
+    public Optional<ActiveGame> findActiveGameOf(String heroId) {
+        return game != null && finishedGameId == null && game.heroIds().contains(heroId) ? Optional.of(game) : Optional.empty();
+    }
+
+    @Override
+    public void finishGame(String gameId, String winnerHeroId) { finishedGameId = gameId; winnerId = winnerHeroId; }
+}

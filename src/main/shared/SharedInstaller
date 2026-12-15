@@ -1,0 +1,12 @@
+package shared;
+
+import org.glassfish.jersey.server.ResourceConfig;
+import shared.api.DomainExceptionMapper;
+import shared.api.JsonbContextResolver;
+
+public class SharedInstaller {
+    public void install(ResourceConfig resourceConfig) {
+        resourceConfig.register(new DomainExceptionMapper());
+        resourceConfig.register(new JsonbContextResolver());
+    }
+}
