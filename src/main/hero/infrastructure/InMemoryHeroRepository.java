@@ -1,30 +1,15 @@
-package main.hero.infrastructure;
+package hero.infra;
 
-import main.hero.domain.Hero;
-import main.hero.domain.HeroRepository;
+import hero.domain.Hero;
+import hero.domain.HeroRepository;
 
 import java.util.Map;
-import java.util.UUID;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class InMemoryHeroRepository implements HeroRepository {
+    private final Map<String, Hero> heroes = new ConcurrentHashMap<>();
 
-    private final Map<String, HeroPersistenceModel> heroes = new ConcurrentHashMap<>();
-    private final HeroPersistenceMapper persistenceMapper;
-
-    public InMemoryHeroRepository(HeroPersistenceMapper persistenceMapper) {
-        this.persistenceMapper = persistenceMapper;
-    }
-
-    @Override
-    public void save(Hero hero) {
-        HeroPersistenceModel model = persistenceMapper.toPersistence(hero);
-        heroes.put(model.id(), model);
-    }
-
-    @Override
-    public Hero fetchById(UUID id) {
-        HeroPersistenceModel model = heroes.get(id.toString());
-        return persistenceMapper.toDomain(model);
-    }
+    @Override public void save(Hero hero) { heroes.put(hero.id(), hero); }
+    @Override public Optional<Hero> findById(String id) { return Optional.ofNullable(id == null ? null : heroes.get(id)); }
 }
