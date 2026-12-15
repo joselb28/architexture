@@ -1,8 +1,8 @@
-package main.hero.domain;
+package hero.domain;
 
-import java.util.UUID;
+import java.util.Optional;
 
 public interface HeroRepository {
     void save(Hero hero);
-    Hero fetchById(UUID id);
+    Optional<Hero> findById(String id);
 }
