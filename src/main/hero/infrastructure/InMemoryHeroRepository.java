@@ -1,4 +1,4 @@
-package hero.infra;
+package hero.infrastructure;
 
 import hero.domain.Hero;
 import hero.domain.HeroRepository;
