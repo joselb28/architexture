@@ -1,0 +1,29 @@
+package auth.infra;
+
+import auth.application.TokenStore;
+
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Jetons aléatoires gardés en mémoire (expiration hors portée de J2). */
+public class InMemoryTokenStore implements TokenStore {
+    private final SecureRandom random = new SecureRandom();
+    private final Map<String, String> tokens = new ConcurrentHashMap<>();
+
+    @Override
+    public String issue(String playerId) {
+        byte[] bytes = new byte[32];
+        random.nextBytes(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        tokens.put(token, playerId);
+        return token;
+    }
+
+    @Override
+    public Optional<String> playerIdOf(String token) {
+        return Optional.ofNullable(token == null ? null : tokens.get(token));
+    }
+}
